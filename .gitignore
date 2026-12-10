@@ -11,3 +11,4 @@ results/runs/
 kaggle.json
 .venv/
 CLAUDE.md
+experiments/

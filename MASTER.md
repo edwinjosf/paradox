@@ -2,7 +2,7 @@
 
 **Purpose of this file:** Paste or reference this file in a new chat to resume work with full context. Update it after finishing each milestone or major run.
 
-**Last updated:** 2026-12-09 (Clean-slate rework of the `paradox` codebase: 4-stage LP/SLP/Basin-Hopping/Interval-Certification pipeline, structured & cross-$n$ seed transfers, CLI scripts, and test suite.)
+**Last updated:** 2026-12-10 (Baseline verified at 22.0823; polishing and stronger perturbations found no improvements; baseline matches or beats every published record for $n \le 324$. Repo pushed to GitHub.)
 
 ---
 
@@ -26,8 +26,9 @@
 - **OS:** macOS (Apple Silicon)
 - **Repo:** `/Users/edwin/Documents/GitHub/paradox`
 - **Conda env:** `paradox` (Python 3.12.16 at `/opt/homebrew/Caskroom/miniforge/base/envs/paradox/bin/python`)
-- **Installed packages:** `numpy`, `scipy` (HiGHS LP + L-BFGS-B + `cKDTree`), `pandas`, `pytest`
-- **Pending package:** `mpmath` (required for Stage 4 official interval-arithmetic certification; not yet installed in `paradox` — see Immediate Next Steps).
+- **Installed packages:** `numpy`, `scipy` (HiGHS LP + L-BFGS-B + `cKDTree`), `pandas`, `pytest`, `mpmath` 1.4.1, and `sis` (editable install)
+- **Git:** remote `https://github.com/edwinjosf/paradox.git`, branch `main`. `CLAUDE.md`, `*.csv` and `results/` are gitignored.
+- **Experiments:** `experiments/` (gitignored) holds scratch experiment scripts and data, indexed in `experiments/README.md`. Workflow: try ideas on a throwaway branch; if nothing improves, delete the branch and keep the scripts in `experiments/`; if something improves the certified score, consider merging it into `sis/`.
 - **Always run commands inside `paradox`:**
   ```bash
   conda activate paradox
@@ -106,41 +107,46 @@ paradox/
 
 ## Current Status & Verification
 
-- **Last test run (2026-12-09):** `pytest -v` in `paradox` env → **10 passed, 1 skipped** in `1.46s`.
-  - Skipped: `test_interval_certification_if_mpmath_available` (waiting on `mpmath` install).
-- **CLI smoke test (2026-12-09):** `python scripts/solve.py 2 6 --seconds 2` → exited `0` (`n=5` achieved `L=2.8284271249`, `score=0.2649110641`).
+- **Tests (2026-12-10):** `python -m pytest -q` → **11 passed** (mpmath installed, no skips).
+- **Submissions (local, gitignored):**
+  | File | Verified score | Notes |
+  |---|---|---|
+  | `results/submissions/grid.csv` | 28.9377 | Trivial grid for all n; all 1000 certified. Worst valid score. |
+  | `baseline.csv` | **22.0823** | Public baseline; all 1000 certified. **Current submission candidate.** |
+- `verify_submission.py` takes ~1.5 min for 1000 puzzles.
+- `polish_submission.py` now prints timestamped progress to stderr (`--quiet` turns it off).
+
+## Findings (2026-12-10)
+
+1. **Polishing the baseline finds nothing.** A 600 s run (10 s/puzzle) and a 60 s/puzzle run on the top-10 ranked targets accepted 0 changes. Causes found:
+   - Baseline squares touch exactly (gap 0); the solver's 8e-11 clearance plus `repair()` dilation costs 1e-10 to 1e-9 in L, and acceptance thresholds were 1e-10/1e-12.
+   - `optimize_packing` caps work (≤5 s polish, ≤4 s shake, fixed hop count), so large `--per-puzzle-seconds` budgets went mostly unused (~0.2 s/puzzle).
+   - Fixing both (clearance 1e-14, budget-filling hops, MIN_GAIN 1e-13) on a branch **still gave 0 gains** on n = 11, 17, 22, 43, 56, 68 and 419, so the branch was discarded. The Stage 1 LP solves to optimality with ΔL = 0 at n = 56: the baseline packings are genuine local optima.
+2. **Stronger basin hopping also fails.** Scratch experiment (60 s/n on n = 17, 22, 43, 68; 180–770 tries each): large noise (σ up to 0.1), angle swaps, rotating n/8 squares by ±0.4 rad, re-randomising a local cluster; target L shrunk by 1e-3 to 3e-2; L-BFGS-B relax (3000 iters) → repair → LP/SLP → certify. Zero wins. Best residual overlap energy is the same for every move type and scales as ≈1e-6·(shrink/1e-3)², i.e. every attempt relaxes back into the same basin.
+3. **Baseline vs published records** (David Ellsworth's update of Friedman's *Squares in Squares* table, https://kingbird.myphotos.cc/packing/squares_in_squares.html): for all n ≤ 324 (unlisted n use the trivial ⌈√n⌉ record), the baseline is **never worse** than the record. It equals it on 239 n and **beats** it on 86 (e.g. n = 51, 84, 103, 108, 126, 176). Record values for n = 109–239 were taken from a summary of the page and are less certain. No records were available for 324 < n ≤ 1000, apart from n = 626 (equal).
+4. **Structural seeds for n > 324 cannot beat the baseline** (scripts in `experiments/`):
+   - The baseline is already closed under *strip extension* (a packing of side s plus an L-shaped 1-wide strip gives side s+1 with ⌊s⌋+⌊s+1⌋ more squares; block composition reduces to repeated strips) and under *deletion* (L is monotone in n).
+   - Göbel strips (types 1 and 2) and Göbel squares (formulas from Ellsworth's pages), plus the trivial grid, closed under strip extension and deletion: total **24.14** vs baseline 22.08. They tie the baseline on 483 n and never beat it.
+   - Hole exploitation: for the 257 n > 324 where L(n) = L(n+1), deleting an edge or random square from the (n+1) packing and running LP+SLP (clearance 1e-14) gave no gain on the 8 n tested (325, 345–351).
+   - Conclusion: the baseline sits well beyond known constructions; beating it would need substantially new methods or heavy compute, not seeds.
+5. **Internet survey + new methods (2026-12-10)** (scripts in `experiments/`):
+   - Public competitor repos show the public frontier ≈ **22.08** (= our baseline) and leaderboard #1 ≈ 22.035. The remaining ~0.05 sits in n = K²+m, K ≥ 25, m ≈ 10–30, where private teams use **tilted-stick bands** with optimised band ends. Other public methods (NPT hard-particle MC, soft-to-rigid compression, GPU penalty search, contact LP) only gain on weaker packings.
+   - **Stage 1+2 exhausted:** LP+SLP over all 969 non-square n found 6 certified gains totalling 6e-10 score. Baseline packings are jammed (e.g. n=645: 1630/1965 neighbour pairs in contact; best SLP step ~6e-10).
+   - **Tilted-stick bands:** our construction (upright core + top/right bands, partial-stick ends) is valid but needs L 0.07–0.11 larger than the baseline; at the baseline's L it fits 5–18 extra squares vs the baseline's 10–25. Polishing (+0.001–0.009) and greedy pocket insertion (+0 squares) don't close it. Without end losses bands would fit 25–42, so the deficit is entirely band ends / the band corner, which need purpose-designed end gadgets.
+   - **Band-end gadget search** (`gadget.py`, `gadget_wide.py`): end windows of 7 and 10 units, pattern fixed beyond, random restarts minimising overlap (every free pair checked; a first version only checked initially-near pairs and gave false positives with ~1-unit overlaps). +1 square fits at 3 of the 4 end types, +2 at none. Totals: K=28 m=20 reaches 14+2 = 16 extra squares (baseline 20), K=30 m=20 reaches 13+4 = 17 (baseline 20). +2 per end everywhere would have beaten the baseline at K=28. Conclusion: band ends need structured (non-random) gadget design; random search does not find them.
+   - **Grader note** (from competitor repos): exact contacts at non-dyadic coordinates can fail certification; always certify the float64 values Kaggle parses.
+6. **Target ranking is misleading.** `rank_targets` sorts by L/√n − 1, so it picks small n (2, 3, 5, 6, 7, 10 ...) that are proven optimal and can never improve.
 
 ---
 
 ## Immediate Next Steps
 
-1. **Install `mpmath` and editable package in `paradox`:**
-   ```bash
-   conda activate paradox
-   pip install mpmath
-   pip install -e ".[dev]"
-   python -m pytest -v
-   ```
-   Confirm all **11/11 tests pass** (0 skipped).
-2. **Acquire/place a baseline CSV** (e.g., `baseline.csv` from the public Kaggle leader, ~22.08234) and verify it:
-   ```bash
-   python scripts/verify_submission.py baseline.csv
-   ```
-3. **Run `polish_submission.py`** with a generous time budget to harvest improvements from Stage 1–3 + cross-$n$ transfers, certified by Stage 4:
-   ```bash
-   python scripts/polish_submission.py baseline.csv results/submissions/submission.csv \
-     --total-seconds 600 --per-puzzle-seconds 10 --report results/runs/polish_report.json
-   ```
-4. **Verify final submission** and submit `results/submissions/submission.csv` to Kaggle:
-   ```bash
-   python scripts/verify_submission.py results/submissions/submission.csv
-   ```
+1. **Submit `baseline.csv` (22.0823)** via the competition's "Submit Prediction" page (accept the rules first).
+2. **Report:** document the 4-stage method, the grid → baseline scores, and the negative results above (Findings 1–6) as evidence the baseline is at or beyond the state of the art for n ≤ 324.
 
 ---
 
-## Further Steps (Score Maximization & Report)
+## Further Steps (only if chasing score)
 
-- **Targeted multi-start basin hopping:** Run longer `per_puzzle_seconds` (e.g., 30–60s) on the top 50–100 highest-gap puzzles from `rank_targets()`.
-- **Fault-line & composition seeds:** Extend `sis/seeds.py` with block-composition / fault-line constructors for medium $n$ ($20 \le n \le 200$).
-- **Parallelise `polish_submission.py`:** Add `multiprocessing.Pool` across independent puzzle targets `n` to scale search throughput on multi-core CPUs.
-- **Update Project Report:** Record the final certified score breakdown (Grid vs. Baseline vs. Our Solver/Cross-$n$ Contributions) and reproducible CLI commands.
+- Any remaining gain is most plausibly at **n > 324**, where no published records exist to compare against. Candidate approach: structural seeds (fault-line / block-composition constructions) solved from scratch and compared per n with the baseline.
+- If polishing is revisited, rank targets by gap to a reference packing rather than by L/√n − 1, and skip proven-optimal n.
