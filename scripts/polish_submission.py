@@ -19,6 +19,7 @@ def main() -> None:
     parser.add_argument("--no-certify", action="store_true", help="Skip mpmath interval check")
     parser.add_argument("--no-cross-n", action="store_true", help="Disable cross-n transfers")
     parser.add_argument("--seed", type=int, default=42, help="Base RNG seed")
+    parser.add_argument("--quiet", action="store_true", help="Suppress progress lines on stderr")
     parser.add_argument("--report", type=Path, default=None, help="Optional JSON report path")
     args = parser.parse_args()
 
@@ -31,6 +32,7 @@ def main() -> None:
         seed=args.seed,
         certify=not args.no_certify,
         cross_n=not args.no_cross_n,
+        verbose=not args.quiet,
     )
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)

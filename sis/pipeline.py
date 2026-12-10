@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import sys
 import time
 from pathlib import Path
 import numpy as np
@@ -108,11 +109,18 @@ def polish_submission(
     seed: int = 42,
     certify: bool = True,
     cross_n: bool = True,
+    verbose: bool = False,
 ) -> dict:
     """Improve a submission CSV using LP/SLP, Basin Hopping, Cross-n transfers, and Stage 4 cert.
 
     Unmodified puzzles retain their exact original decimal strings.
+    With ``verbose``, progress lines are written to stderr (flushed) as puzzles are processed.
     """
+
+    def log(msg: str) -> None:
+        if verbose:
+            print(f"[{time.monotonic() - started:7.1f}s] {msg}", file=sys.stderr, flush=True)
+
     if certify:
         from sis.certification import certify_packing
 
@@ -124,6 +132,7 @@ def polish_submission(
     current_scores = baseline_scores.copy()
 
     target_list = targets if targets is not None else rank_targets(groups)
+    log(f"baseline score {math.fsum(baseline_scores.values()):.10f}; {len(target_list)} targets")
     accepted: list[dict] = []
 
     def try_admit(n: int, candidate: np.ndarray, mode: str) -> bool:
@@ -143,6 +152,7 @@ def polish_submission(
         before = current_scores[n]
         groups[n] = array_to_rows(n, candidate)
         current_scores[n] = new_score
+        log(f"  n={n} {mode}: {before:.10f} -> {new_score:.10f} (gain {before - new_score:.3e})")
         accepted.append(
             {
                 "n": n,
@@ -164,6 +174,10 @@ def polish_submission(
         if budget < 0.3:
             break
 
+        log(
+            f"[{idx + 1}/{len(target_list)}] n={n} score={current_scores[n]:.10f} "
+            f"accepted={len(accepted)} total_gain={math.fsum(baseline_scores.values()) - math.fsum(current_scores.values()):.3e}"
+        )
         incumbent = rows_to_array(groups[n])
         # 1. Direct 4-stage polish + basin hopping on incumbent
         cand, _ = optimize_packing(
@@ -198,6 +212,7 @@ def polish_submission(
                     )
                     try_admit(n, polished, "cross_n_insert")
 
+    log(f"writing {output_path}")
     write_submission_csv(output_path, groups)
     baseline_total = math.fsum(baseline_scores.values())
     final_total = math.fsum(current_scores.values())
