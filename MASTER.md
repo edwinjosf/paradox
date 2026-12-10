@@ -112,7 +112,8 @@ paradox/
   | File | Verified score | Notes |
   |---|---|---|
   | `results/submissions/grid.csv` | 28.9377 | Trivial grid for all n; all 1000 certified. Worst valid score. |
-  | `baseline.csv` | **22.0823** | Public baseline; all 1000 certified. **Current submission candidate.** |
+  | `baseline.csv` | **22.0823** | Public baseline; all 1000 certified. **Submitted to Kaggle (2026-12-10): 22.0823435163**, matching the local verifier (22.082343516308566) to 10 decimals. |
+  | `results/submissions/merged_v1.csv` | **22.0771326196** | Certified best-of merge: baseline (910 n) + public feed AHFE0924/Squares-Feeder `latest_public.csv` of 2026-12-10 (90 n). Official verifier: 22.07713261964606, 0/1000 rejected. Rebuilt byte-for-byte by `python -I experiments/merge_sources.py OUT baseline=baseline.csv feed=experiments/sources/feed_latest_public_2026-12-10.csv` (SHA-256 `9ef765bc…`). `best.csv` is the same file, kept current by `experiments/refresh.py`. |
 - `verify_submission.py` takes ~1.5 min for 1000 puzzles.
 - `polish_submission.py` now prints timestamped progress to stderr (`--quiet` turns it off).
 
@@ -136,13 +137,28 @@ paradox/
    - **Band-end gadget search** (`gadget.py`, `gadget_wide.py`): end windows of 7 and 10 units, pattern fixed beyond, random restarts minimising overlap (every free pair checked; a first version only checked initially-near pairs and gave false positives with ~1-unit overlaps). +1 square fits at 3 of the 4 end types, +2 at none. Totals: K=28 m=20 reaches 14+2 = 16 extra squares (baseline 20), K=30 m=20 reaches 13+4 = 17 (baseline 20). +2 per end everywhere would have beaten the baseline at K=28. Conclusion: band ends need structured (non-random) gadget design; random search does not find them.
    - **Grader note** (from competitor repos): exact contacts at non-dyadic coordinates can fail certification; always certify the float64 values Kaggle parses.
 6. **Target ranking is misleading.** `rank_targets` sorts by L/√n − 1, so it picks small n (2, 3, 5, 6, 7, 10 ...) that are proven optimal and can never improve.
+7. **Public frontier and record structure (branch `experiment/explore`, scripts in `experiments/`, index in `experiments/README.md`):**
+   - The public frontier is the AHFE0924 feed (scrapes every public notebook every 4 h). Merging it with the baseline gives **22.0771326196**: +0.0052 from 90 feed puzzles; the baseline keeps 909 puzzles where the feed is ~3e-9 looser (its dilation). This is ~9e-8 below the feed's own auto-submission. GeiserX, bestbryant, Minuii, DigitalEuan, ZQ, evand and Ellsworth's catalogue add nothing.
+   - Leaderboard (2026-12-10): #1 "Cats and boxes" 22.0282, #2 22.0360, #3 22.0390. The per-puzzle world-record table (host snapshot v70, via yaracao01's gap map → `experiments/worldL.json`) sums to 22.0280.
+   - **354 gap puzzles** (score gap 0.0491); 96% of it at n > 324. In every one, our (n−1) packing fits inside the record side (median slack 0.0126): each record fits exactly one more square at that side. Only 5 of the 354 record values are strip-extension lifts and none are deletions, so they are one-off per-n packings, not one family. Gaps appear at nearly every m for each K ≥ 19 (e.g. m=1: record f falls from 0.5329 at K=19 to 0.4895 at K=31; ours from 0.5355 to 0.5032).
+   - Gap layouts (plots in `experiments/plots/`): one or two tilted grains at ~21–29° (or 61–69°) or 45°, spanning the box or L-shaped along two walls, inside an upright crystal whose columns are slip-shifted and partly twisted by 1–2.5°; odd-angle squares fill the grain edges.
+8. **Ways to add the +1 square, all negative (2026-12-10):**
+   - *Layout generator* (`gen2.py`): upright staircase + tilted grain filled row by row exactly (greedy over forbidden intervals, slip lines) + upright pocket fill. Positive control n=234 at the feed's 15.8046: 229 vs 234. Holding the feed's own uprights fixed, it rebuilds only 89/101 (n=234) and 232/244 (n=730) tilted squares: real grains are relaxed (angle drifts ~1°) and edge-decorated, which an exact lattice cannot express.
+   - *Generate shrunk, then relax* (`relax.py`): residual overlap 0.01–0.03.
+   - *+1 insertion window* (`insert.py`) and *ruin-and-recreate* (`ruin.py`): controls fail (energies 0.015–0.03 and 2e-5); 0 gains on 206, 269, 271.
+   - *C simulated annealing* (`sa/sa.c`, ~3M moves/s, 15,000× ruin.py): fixed-side control n=90 (grid → 9.99404) stalls at E≈3e-5 after 6e8 moves. Fixed side on the six smallest gaps (155, 206, 232, 266, 269, 372) at 30% and 100% of the gap: 0/24 feasible.
+   - *Compression SA from (n+k) minus k squares* (`sa/sa2.c`, Ellsworth's recipe): 305−2 only reaches 17.94567 (our 303 is 17.9018); 305−1 does not shrink. Vacancies cannot shorten every row/column, so they don't move L.
+   - *K²+1 family* (13 gap puzzles, ≈0.003): the records fall smoothly with K (f = 0.5329 at K=19 to 0.4895 at K=31; ours 0.5355 to 0.5032), yet in area the record saves < 0.5 unit (n=842: waste 27.97 vs our 28.45). Our layouts are one leaning band of ≈22° rows through an upright crystal; ~12 of the waste sits at band edges, ~15 in the f-gaps of columns outside the band. Three band generators (`band1/2/3.py`: rigid lattice, sliding rows, parallelogram band with staircase stacks) never beat the plain K² grid at our side; per-column balance for a crossing band is ≈ −0.23 (slope triangle tanθ + stack rounding outweigh f). Generate-at-larger-s + LP/SLP: 626 at 25.7 → 25.6576 (ours 25.5118). Inverse strip extension over all packings: 0 gains.
+   - Conclusion: the remaining 0.049 needs new layouts (grain angle/placement plus relaxed, decorated boundaries), not local search from our packings or exact-lattice generators. Every public team reports the same wall.
 
 ---
 
 ## Immediate Next Steps
 
-1. **Submit `baseline.csv` (22.0823)** via the competition's "Submit Prediction" page (accept the rules first).
-2. **Report:** document the 4-stage method, the grid → baseline scores, and the negative results above (Findings 1–6) as evidence the baseline is at or beyond the state of the art for n ≤ 324.
+1. ~~Submit `baseline.csv`~~: done 2026-12-10, leaderboard score 22.0823435163.
+2. **Submit `results/submissions/merged_v1.csv`** (22.0771326196) and record its Kaggle score here.
+3. **Hold position:** every few days run `python -I experiments/refresh.py` (downloads the public feed, merges, replaces `best.csv` only on a certified improvement) and submit `best.csv` if it improves.
+4. **Report:** document the 4-stage method, the grid → baseline scores, and the negative results above (Findings 1–6) as evidence the baseline is at or beyond the state of the art for n ≤ 324.
 
 ---
 
