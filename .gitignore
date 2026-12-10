@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.DS_Store
+results/submissions/
+results/runs/
+*.csv
+!tests/**/*.csv
+kaggle.json
+.venv/
+CLAUDE.md
