@@ -4,10 +4,11 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .DS_Store
-results/submissions/
+results/submissions/*
 results/runs/
 *.csv
 !tests/**/*.csv
+!results/submissions/latest.csv
 kaggle.json
 .venv/
 CLAUDE.md
