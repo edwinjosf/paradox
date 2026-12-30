@@ -36,6 +36,17 @@ def test_rotational_slp_improves_tilted_n5():
     assert side(q) <= L0 + 1e-12
 
 
+def test_rotational_slp_straightens_nearly_aligned_grid():
+    # Slightly turned squares must be able to reach the kink at 0 without overshooting it
+    grid = np.array([[x, y] for x in range(3) for y in range(3)], dtype=float) * 1.03
+    for seed in (0, 2, 4):
+        angles = np.random.default_rng(seed).uniform(-1e-3, 1e-3, 9)
+        p = np.column_stack((grid, angles))
+        q, _ = rotational_slp(p, rounds=60, seconds=4.0)
+        assert is_valid_float(q, tol=0.0)
+        assert math.isclose(side(q), 3.0, abs_tol=1e-8)
+
+
 def test_penalty_and_shake_n5():
     p = tilted_band_seed(5, angle=math.pi / 4.0)
     val, grad = penalty(p.ravel(), 5, side(p), np.array([[0, 1]]))

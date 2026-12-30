@@ -11,6 +11,27 @@ from scipy.sparse import coo_matrix
 from sis.geometry import DEFAULT_CLEARANCE, extents, normalize, pair_constraints, repair, side
 
 
+def _reduce_angle(angle: np.ndarray) -> np.ndarray:
+    """Reduce angles to [-pi/4, pi/4); a unit square repeats every quarter turn."""
+    return (angle + math.pi / 4) % (math.pi / 2) - math.pi / 4
+
+
+def _width_branches(angle: np.ndarray, reach: float, frozen: np.ndarray):
+    """Yield (mask, slope, slack) for the two smooth branches of 0.5 * (cos(a) + |sin(a)|).
+
+    The width is the larger of 0.5 * (cos a + sin a) and 0.5 * (cos a - sin a), with a kink at
+    multiples of pi/2. `mask` marks where a branch holds now or could take over within a turn of
+    `reach` (never for `frozen` entries, whose angle is held); `slack` is how far it lies below
+    the current width. Constraining only the current branch would let the LP turn a nearly
+    aligned square past the kink, and `repair` would then undo the gain.
+    """
+    a = _reduce_angle(angle)
+    c, s = np.cos(a), np.sin(a)
+    near = (np.abs(s) < reach + 1e-9) & ~frozen
+    for sign, current in ((1.0, s >= 0.0), (-1.0, s < 0.0)):
+        yield current | near, 0.5 * (sign * c - s), 0.5 * (np.abs(s) - sign * s)
+
+
 def run_trust_region_lp(
     p: np.ndarray,
     *,
@@ -27,7 +48,9 @@ def run_trust_region_lp(
     When `free_angles=False` (Stage 1), only centre coordinates (x, y) and L vary.
     When `free_angles=True` (Stage 2), angles theta also vary using first-order
     linearisations of h_i(theta_i), r_ij(theta_i, theta_j), and separating directions,
-    with one-sided kink slope constraints at multiples of pi/2.
+    with one constraint per slope wherever a step could cross the kink at a multiple of pi/2.
+    Upright squares keep their angle until the packing stops shrinking and are then freed: most
+    squares of a large packing are upright, and turning them all makes each LP too slow.
     """
     p = normalize(p)
     n = len(p)
@@ -39,15 +62,20 @@ def run_trust_region_lp(
     history: list[dict] = []
     step = trust
     stride = 3 if free_angles else 2
+    hold_upright = free_angles
 
     for iteration in range(rounds):
         remaining = seconds - (time.monotonic() - started)
         if remaining < 0.05:
             break
 
+        turn = min(0.025, step * 0.35)
         L = side(p)
         h = extents(p)
         theta = p[:, 2]
+        frozen = np.zeros(n, dtype=bool)
+        if hold_upright:
+            frozen = np.abs(_reduce_angle(theta)) < 1e-9
         radius = math.sqrt(2.0) + 2.0 * math.sqrt(2.0) * step + 1e-4
         pairs, ux, uy, projection, support = pair_constraints(p, radius)
         if not len(pairs):
@@ -71,6 +99,9 @@ def run_trust_region_lp(
         vx = sign * ux[rr, choice]
         vy = sign * uy[rr, choice]
         gap = absolute[rr, choice] - support
+        if free_angles:  # leave out pairs that cannot touch within this step
+            keep = gap < 2.0 * math.sqrt(2.0) * step + (radius + 1.0) * turn
+            i, j, choice, vx, vy, gap = (v[keep] for v in (i, j, choice, vx, vy, gap))
 
         rows: list[np.ndarray] = []
         columns: list[np.ndarray] = []
@@ -95,56 +126,35 @@ def run_trust_region_lp(
         if free_angles:
             d = p[j, :2] - p[i, :2]
             rotation = -d[:, 0] * vy + d[:, 1] * vx
-            delta = theta[j] - theta[i]
-            cd, sd = np.cos(delta), np.sin(delta)
-            dr = 0.5 * (-sd * np.sign(cd) + cd * np.sign(sd))
             own_i = choice < 2
+            axis_i = np.where(own_i, rotation, 0.0)
+            axis_j = np.where(own_i, 0.0, rotation)
             cols = np.column_stack((cols, stride * i + 2, stride * j + 2))
-            vals = np.column_stack(
-                (
-                    vals,
-                    -dr - np.where(own_i, rotation, 0.0),
-                    dr - np.where(own_i, 0.0, rotation),
-                )
-            )
-        add_block(cols, vals, gap - clearance)
-
-        # One-sided kink slope constraints for |cos(delta)| or |sin(delta)| near 0
-        if free_angles:
-            kink = np.flatnonzero(np.minimum(np.abs(cd), np.abs(sd)) < 1e-8)
-            if len(kink):
-                for derivative in (-0.5, 0.5):
-                    v = vals[kink].copy()
-                    v[:, 4] = -derivative - np.where(own_i[kink], rotation[kink], 0.0)
-                    v[:, 5] = derivative - np.where(own_i[kink], 0.0, rotation[kink])
-                    add_block(cols[kink], v, gap[kink] - clearance)
+            for on, slope, slack in _width_branches(
+                theta[j] - theta[i], 2.0 * turn, frozen[i] & frozen[j]
+            ):
+                branch = np.column_stack((vals, -slope - axis_i, slope - axis_j))
+                add_block(cols[on], branch[on], (gap + slack)[on] - clearance)
+        else:
+            add_block(cols, vals, gap - clearance)
 
         # Container boundary constraints [0, L + dL]^2
-        indices = np.arange(n)
-        dh = 0.5 * (-np.sin(theta) * np.sign(np.cos(theta)) + np.cos(theta) * np.sign(np.sin(theta)))
-        aligned = (
-            np.flatnonzero(np.minimum(np.abs(np.cos(theta)), np.abs(np.sin(theta))) < 1e-8)
+        walls = (
+            list(_width_branches(theta, turn, frozen))
             if free_angles
-            else np.empty(0, dtype=int)
+            else [(np.ones(n, dtype=bool), None, np.zeros(n))]
         )
         for dim in (0, 1):
             for upper in (False, True):
-                slopes = [(indices, dh)] if free_angles else [(indices, None)]
-                if free_angles and len(aligned):
-                    slopes.extend(
-                        [
-                            (aligned, np.full(len(aligned), -0.5)),
-                            (aligned, np.full(len(aligned), 0.5)),
-                        ]
-                    )
-                for ids, derivative in slopes:
+                for on, slope, slack in walls:
+                    ids = np.flatnonzero(on)
                     cc = np.column_stack((stride * ids + dim, np.full(len(ids), stride * n)))
                     vv = np.tile([1.0 if upper else -1.0, -1.0 if upper else 0.0], (len(ids), 1))
                     if free_angles:
                         cc = np.column_stack((cc, stride * ids + 2))
-                        vv = np.column_stack((vv, derivative))
-                    bb = L - p[ids, dim] - h[ids] if upper else p[ids, dim] - h[ids]
-                    add_block(cc, vv, bb)
+                        vv = np.column_stack((vv, slope[ids]))
+                    room = L - p[ids, dim] if upper else p[ids, dim]
+                    add_block(cc, vv, room - h[ids] + slack[ids])
 
         objective = np.zeros(stride * n + 1)
         objective[-1] = 1.0
@@ -153,8 +163,10 @@ def run_trust_region_lp(
             shape=(offset, stride * n + 1),
         ).tocsr()
         movement = np.tile(
-            [step, step, min(0.025, step * 0.35)] if free_angles else [step, step], n
+            [step, step, turn] if free_angles else [step, step], n
         )
+        if free_angles:
+            movement[2::3][frozen] = 0.0
         fit = linprog(
             objective,
             A_ub=A,
@@ -183,7 +195,9 @@ def run_trust_region_lp(
         if candidate is None:
             step *= 0.4
             if step < 2e-7:
-                break
+                if not frozen.any():
+                    break
+                hold_upright, step = False, trust
         else:
             p = candidate
             history.append(
